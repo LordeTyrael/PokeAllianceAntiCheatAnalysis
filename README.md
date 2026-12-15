@@ -1,11 +1,11 @@
 # PokeAlliance — Anti-Cheat / Anti-Analysis Audit
 
-Static analysis: `PokeAlliance_gl.exe`, 2026-11-25 (x86-64 PE, 111,984,640 bytes, base `0x7ff66d7a0000`, MSVC C++, Themida-packed). Last updated 2026-12-01.
-Everything live in this document is 2026-12-01, build `0x6b0e3a8e` (36,767,792 B).
+Static analysis: `PokeAlliance_gl.exe`, 2026-11-25 (x86-64 PE, 111,984,640 bytes, base `0x7ff66d7a0000`, MSVC C++, Themida-packed). Last updated 2026-12-15.
+Everything live in this document is 2026-12-01, build `0x6b0e3a8e` (36,767,792 B), except the GM bot check and the `0x638` cadence in §2.4 and §3, observed 2026-12-14 on build `0x6b179c9d` (12-08, 36,926,512 B).
 
 PokeAlliance is a PokeTibia, an OTCv8-based Pokémon MMO with a large botting scene. It does not stop you from debugging, hooking or tampering in any readable code. What exists instead is reporting: on request the client enumerates running processes, loaded modules and window titles, and at login it uploads a hardware fingerprint. Every punitive decision is made server-side. Two things are local: a scanner that reports the processes holding a handle to the client, including their command lines, and a hypervisor check that nothing calls.
 
-Across six logged-in sessions: the scanner fires, the worker has a caller, the disk serial comes from `\\.\PhysicalDrive0`–`31` at login, the Authenticode/hash step runs, the `0x638` report was read off the wire field by field, and a session that ends before the trigger is never reported.
+Across seven logged-in sessions (six on 2026-12-01, one on 2026-12-14): the scanner fires, the worker has a caller, the disk serial comes from `\\.\PhysicalDrive0`–`31` at login, the Authenticode/hash step runs, the `0x638` report was read off the wire field by field, and a session that ends before the trigger is never reported. On 2026-12-14 the GM bot check arrived as a `0x639` pinned-text popup answered in normal chat — not as the `0x5EA` visual check (§2.4).
 
 One methodological caveat applies to every absence claim below. The client resolves imports by hash: `GetProcAddress`, `LoadLibraryA` and `VirtualProtect` are not strings anywhere in the image, yet are certainly used. A missing name therefore proves little, and each absence here is stated as *not found*, never as *does not exist*. The only `GetProcAddress` hits in the file are substrings of `glGetProcAddressREGAL` in the REGAL GL extension table. §7 lists the regions where no search can reach at all.
 
@@ -87,7 +87,7 @@ So `0x51` cannot be a self-sufficient real-time ban trigger. It is either a subs
 
 `0x404` and `0x405` are special-cased before the third level (`0x7d64e0`, `0x7d6690`); `0x5DC` has an inline case at `0x7c7bce`. Every case ends by writing the opcode back and jumping to the loop head `0x7c6579`; the default at `0x7c81c2` logs. Of the 98 custom slots, 17 fall to the default and a few point at addresses that are not code: packer padding, not handlers.
 
-Custom opcodes: `0x5EA` is the visual bot check below, `0x638` is the handle scanner (§3), `0x639` is a pinned-text UI display (`0x806ee0`).
+Custom opcodes: `0x5EA` is the visual bot check below, `0x638` is the handle scanner (§3), `0x639` is a pinned-text UI display (`0x806ee0`; 12-08: `0x86bcb0`, §2.4).
 
 ### 2.2 Visual bot check — `0x5EA`
 
@@ -109,6 +109,53 @@ The three inventory reporters have still never been observed firing. The handle 
 | `0x638` handle scan | `NtQuerySystemInformation(0x40)` twice + 9 `OpenProcess(0x1000)` + 4 command lines + ~100 hashes, all `fromClient: true`, all inside 22 ms — at `+106.76 s` and again at `+27.24 s` | **Fired in 2 of 6** — never reached in the four short sessions |
 
 That rules out the short-session artefact: a real logged-in session with the scanner active produced no inventory request at all. It also shows why the `fromClient` flag decides whether the measurement means anything, because the GPU driver reproduces every one of those API calls at startup, and an unattributed hook log then reads as "the collectors are alive" when nothing of the sort happened.
+
+### 2.4 The GM bot check in practice — `0x639`, not `0x5EA` (2026-12-14)
+
+Build 12-08 (`0x6b179c9d`), one 768 s session, 5,744 decoded frames. The character walked 5 tiles north / 5 south with the `END` hotkey saying `EU USO BOT` every 3 s; the check arrived at `t = 619.83 s` and the session logged out at 765.4 s.
+
+**What arrives.** An inbound `0x0639` frame, 58 B on the wire, 32 B message:
+
+```
+39 06 | 5b 0f | 17 0f | 07 | 05 00 | 15 00 | "Qual a cor do GENGAR?"
+op      u16 A   u16 B   u8 C  u16 D   u16 len  text (21)
+```
+
+- `A = 0x0f5b`, `B = 0x0f17`, `C = 0x07`, `D = 5`. A and B are two `u16` that look like RGB565 colours and C a `u8` style/alpha byte — stored at `obj+0x10..0x14` and not read anywhere I could tie back; **meaning not established**.
+- Handler on 12-08: `0x86bcb0` (case `0x82b57e`, 381 B, same extent as `0x806ee0` on 11-25). It reads `u16, u16, u8, u16, string`, allocates a `0x118`-byte text object (vtable `0x2086180`), builds it in `0x8761c0` with fonts `poppins` + `semiboldoutline`, sets the string and schedules a timed event through `0x815620` with `D*1000 = 5000 ms`, keyed by `(A,B,C)`.
+- **`0x5EA` never appeared** (0 occurrences in the session; 0 in every log on disk). The "visual bot check" handler was not exercised: the GM path uses the pinned-text popup instead.
+- **The answers went through normal chat**: `roxo ue` as outbound `0x96` (say) at 626.06 s, 0.66 s after the popup's 5 s timer, and the Earth answer at 662.06 s; the server echoed them in `0xAA` and sent nothing else about them.
+- **The client ack is outbound `0x609`**, no arguments, 26-byte frame. Sender on 12-08 is `0x321de0`: checks the client singleton `0x3ad5998` and `isConnected` (`0x926a10`), gates on `[0x3ad5958]+0xb0 > 0` and bytes at `0x3ad5aa8` / `0x3ad5aaa`, writes the opcode with `0x484580` and sends through the client vtable. It fired 6×, all after the popup (timeline below). Across every log on disk it appears only in this session and only after `0x639`; the trigger (timer callback vs. clicking the popup) is not settled — the function has no direct callers in readable code.
+
+**Second by second.** The GM asked two questions, both through the same popup window headed `JOGADOR, PARE IMEDIATAMENTE O QUE ESTÁ FAZENDO E RESPONDA ESSA MENSAGEM`. Only the first is a decoded `0x639` in the frame stream (the only `0x639` in the session and in every log on disk); the second popup does not appear as a `0x639` frame, so its times are approximate (`~`). Times are from process start, Δ from the first question:
+
+| t (s) | Δ (s) | Dir | Op | Event |
+| --- | --- | --- | --- | --- |
+| ~615.5 | −4.3 | UI | — | **popup opens**: `JOGADOR, PARE IMEDIATAMENTE O QUE ESTÁ FAZENDO E RESPONDA ESSA MENSAGEM` — window header drawn client-side, not a frame |
+| 615.90 | −3.93 | out | `0x96` | player says `oi` in chat (echo `0xAA` 0.07 s later) |
+| **619.83** | **0.00** | **in** | **`0x639`** | **GM question #1**: `A=0x0f5b B=0x0f17 C=7 D=5`, text `"Qual a cor do GENGAR?"`; handler `0x86bcb0` schedules the `D*1000 = 5,000 ms` event |
+| 621.61 | +1.78 | in | `0xAA` | world chat `Charmander: CHARMANDER!` (unrelated) |
+| **625.41** | **+5.58** | **out** | **`0x609`** | **ack #1** — 5.58 s after the question, the 5 s timer; no answer typed yet |
+| **626.06** | **+6.23** | **out** | **`0x96`** | **the answer**: `roxo ue` in normal chat |
+| 626.15 | +6.32 | in | `0xAA` | server echoes `roxo ue` (0.08 s later) |
+| ~649.3 | +29.5 | UI | — | **GM question #2** in the same popup: `"Qual o tamanho da Terra?"` |
+| 649.33 | +29.50 | out | `0x609` | ack #2 (second popup) |
+| 650.37 | +30.54 | out | `0x609` | ack #3 |
+| 650.71 | +30.88 | out | `0x609` | ack #4 |
+| 651.12 | +31.29 | out | `0x609` | ack #5 — four acks in 1.79 s |
+| 651.60 | +31.77 | out | `0x96` | player: `deixo pesquisar no chat gpt` (echo `0xAA` 651.68) |
+| 662.06 | +42.23 | out | `0x96` | player: 127 B answer — `"A Terra tem cerca de 12.756 km de diâmetro na linha do Equador e uma superfície total de aproximadamente 510 milhões de km"` (latin-1 on the wire; ends at `km`, the `².` never goes out). **No `0xAA` echo** — the only chat line the server did not echo |
+| 662.14 | +42.31 | in | `0x55A` | 162 B frame / 139 B binary message, 0.08 s after the answer — the only `0x55A` in the session, not chat text |
+| 679.49–698.89 | +59.66…+79.06 | out | `0x96` | 21× `EU USO BOT` flood (3 s hotkey, bursts) |
+| 687.03–698.96 | +67.20…+79.13 | in | `0xB4` | 10× `You are still muted for N seconds.` — chat flood control |
+| 695.97 | +76.14 | in | `0x60B2` | 106 B `0x638` trigger → scan #3; report leaves 698.19 (948 B frame) |
+| **757.83** | **+138.00** | **out** | **`0x609`** | **ack #6** — 132 s after the answer, the last one |
+| 763.86 | +144.03 | out | `0x96` | player: `DONE` (echo `0xAA` 763.93) |
+| 765.37 | +145.54 | out | `0x14` | logout |
+
+**The scanner in the same session.** `0x638` fired 3×, at `95.97 / 395.97 / 695.98 s` (exactly 300 s apart), each 5–7 ms after a 106-byte inbound frame (`blen 92`, msg 82 B, opcode `0x4c00` on the first and `0x60b2` on the other two — neither in the static tables; both are taken by the dispatcher's dynamic-handler map, the std::map walk before the opcode switch). The `0x4c00` payload starts `00 b3 ff | 38 06 03 ab ...` and the report's first 44 bytes (`38 06 ...` onward) are a verbatim echo of it. The report frame is 946 B (msg 919 B) and identical each time: own exe sha256 `95680222…` (= build 12-08), signer `H. D. GAMES LTDA`, then 3 records — `lsass.exe`, `svchost.exe -k netsvcs -p -s Themes`, `csrss.exe` — each with `Microsoft Windows Publisher`, on-disk sha256 and command line. **No `python.exe`, no Frida artifact: `deceive` held.** The earlier "triggered by a packet, not a timer" reading stands — the cadence is the server's, and on this session it was a clean 5 minutes.
+
+**Not anti-cheat:** spamming `EU USO BOT` every 3 s produced only `0xB4` server texts, `"You are still muted for N seconds."` — ordinary chat flood control.
 
 ## 3. The handle-table scanner — `0x638`
 
@@ -170,6 +217,8 @@ The scan does not run at startup and does not run on a timer. It is requested by
 Five milliseconds, with nothing else in between. The dispatcher case `0x7c803c` is firing on that packet, exactly as the static reading had it, and the worker's first act is to open its own process.
 
 Because the trigger is a packet and not a schedule, the latency varies: 97 s after the key in the 173.6 s session, 21 s in this one. One sample each, so the cadence is unknown, though the fact that the server chooses it is not. A session that ends before the packet arrives is never scanned, which is what the negative test at the end of this section measures.
+
+**2026-12-14, build 12-08:** the packet is a 106-byte inbound frame (`blen 92`, msg 82 B; opcode `0x4c00` once and `0x60b2` twice — neither in the static tables, both taken by the dispatcher's dynamic-handler map) and it precedes the worker entry by 5–7 ms. Three of them arrived in a 768 s session at `95.97 / 395.97 / 695.98 s`, i.e. **exactly 300 s apart** — on that session the server's cadence was a clean 5 minutes. The report was identical all three times: 946 B frame (919 B message), own exe sha256 `95680222…`, 3 records (`lsass.exe`, `svchost.exe -k netsvcs -p -s Themes`, `csrss.exe`), no `python.exe` (§2.4).
 
 ### The scan, second by second — 2026-12-01
 
