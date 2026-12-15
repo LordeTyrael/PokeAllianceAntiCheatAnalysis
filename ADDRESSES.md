@@ -59,4 +59,29 @@ These are 12-01 RVAs, not 11-25. They were recovered from backtraces with a clie
 | Command-line reader | `0x8ec9c0` (786 B) | `+0x8ecb0f` inside the `NtQueryInformationProcess(0x3C)` hook, reached from `+0x8eca55` → `+0x8ec883` → `+0x9b8af4` |
 | `0x638` handler body | `0x82ad70` (3,112 B, ciphertext) | **not observed** — the poller saw no change in either session |
 | `0x638` report builder | — | not resolvable; the frame it produced was read off the wire |
-| Client singleton slot | `0x3a73688` | read-only; null until login, then `client+0x28` holds the 16-byte key |
+| Client singleton slot | `0x3a73688` | read-only; null until login, then `client+0x28` holds the 16-byte key. 12-08: `0x3ad5998` |
+
+## Live anchors, 2026-12-08 (`0x6b179c9d`, 36,926,512 B)
+
+Re-anchored 2026-12-14. Every row is a `.pdata` function start with the same extent as on 11-25, except the dispatcher (grew +585 B to 9,365 B).
+
+| Role | 12-08 RVA | Note |
+| --- | --- | --- |
+| `send_entry` | `0x926a40` | trampoline, `jmp 0x44575d8` into `."jS` |
+| `write_u16` | `0x484580` | extent 105 B |
+| `om_writer_a` | `0x4914c0` | extent 341 B |
+| `om_writer_b` | `0x924d50` | extent 119 B |
+| `om_writer_c` | `0x924f30` | extent 592 B |
+| `inbound` | `0x9278f0` | extent 3,012 B |
+| `dispatcher` | `0x829880` | extent 9,365 B; custom table `0x5DD–0x669`: byte map `0x82bc88` → dword table `0x82bb38`; `0x5EA` case `0x82af65`, `0x639` case `0x82b57e`, `0x638` case `0x82b58b` |
+| `col_0x50` / `col_0x51` / `col_0x52` | `0x9425f0` / `0x9423b0` / `0x942980` | collectors, dormant |
+| `h_0x638` | `0x86d140` | 3,112 B, encrypted body; called from `0x82b591` |
+| `h_0x5EA` | `0x83a5c0` | 1,059 B; `invalid effect id %d` at `0x2103180` |
+| `h_0x639` | `0x86bcb0` | 381 B, pinned-text popup; schedules `D*1000 ms` via `0x815620`, text built in `0x8761c0`, vtable `0x2086180` |
+| `sender_0x609` | `0x321de0` | empty outbound ack tied to the `0x639` popup; no direct caller in readable code |
+| `scan_worker` | `0x92f480` | extent 7,781 B; `+0x96` = `OpenProcess(self, 0x1000)` |
+| `antivm` | `0x92da10` | extent 697 B |
+| `cmdline_reader` | `0x92e9b0` | extent 786 B |
+| Client singleton slot | `0x3ad5998` | `+0x28` = session key, `+0x108` = object grew 8 B |
+
+Live observation of `0x639`, `0x609` and the `0x638` trigger frame: `PKAANTICHEAT.md` §2.4.
